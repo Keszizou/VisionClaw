@@ -1,0 +1,49 @@
+# Compila VisionClaw (iOS) en un Mac de GitHub y genera un .ipa SIN firmar.
+# Luego se firma e instala desde Windows con Sideloadly + Apple ID gratis.
+name: Compilar IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [gafas-gemini-directo]
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Elegir Xcode más reciente
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+
+      - name: Crear Secrets.swift (la clave de Gemini se pone luego en Ajustes de la app)
+        working-directory: samples/CameraAccess/CameraAccess
+        run: |
+          if [ ! -f Secrets.swift ] && [ -f Secrets.swift.example ]; then
+            cp Secrets.swift.example Secrets.swift
+          fi
+
+      - name: Compilar sin firmar
+        working-directory: samples/CameraAccess
+        run: |
+          SCHEME=$(xcodebuild -list -json -project CameraAccess.xcodeproj | python3 -c 'import json,sys;print(json.load(sys.stdin)["project"]["schemes"][0])')
+          echo "Esquema: $SCHEME"
+          xcodebuild archive \
+            -project CameraAccess.xcodeproj \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/app.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+
+      - name: Empaquetar .ipa
+        run: |
+          mkdir -p "$RUNNER_TEMP/Payload"
+          cp -R "$RUNNER_TEMP/app.xcarchive/Products/Applications/"*.app "$RUNNER_TEMP/Payload/"
+          cd "$RUNNER_TEMP" && zip -qry VisionClaw.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VisionClaw-ipa
+          path: ${{ runner.temp }}/VisionClaw.ipa
